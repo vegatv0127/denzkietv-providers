@@ -144,8 +144,7 @@ function mapSubjects(subjects: SubjectPreview[]): Post[] {
 }
 
 /**
- * Build the query params for the trending BFF endpoint based on the
- * catalog filter. Supported filters:
+ * Build query params for the trending BFF endpoint based on the catalog filter.
  *   "/"                 → default trending
  *   "/newWeb/movie"     → tabId=ONEROOM_MOVIE
  *   "/newWeb/tv-series" → tabId=ONEROOM_TVSERIES
@@ -183,10 +182,7 @@ async function fetchCatalogPage(
   const params = buildCatalogParams(filter, page);
 
   const response = await fetch(
-    absoluteUrl(
-      baseUrl,
-      `/wefeed-h5api-bff/subject/trending?${params.toString()}`,
-    ),
+    absoluteUrl(baseUrl, `/wefeed-h5api-bff/subject/trending?${params.toString()}`),
     { headers: requestHeaders, signal },
   );
   if (!response.ok) throw new Error(`MovieBox Web returned ${response.status}`);
