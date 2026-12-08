@@ -1,4 +1,4 @@
-import { Post, ProviderContext } from "../types";
+import { Post, PostPreview, ProviderContext } from "../types";
 import { absoluteUrl, getProviderBaseUrl, parseNuxtData, posterUrl } from "./utils";
 
 type SubjectPreview = {
@@ -6,6 +6,7 @@ type SubjectPreview = {
   title?: string;
   coverUrl?: string;
   hasResource?: boolean;
+  preview?: PostPreview;
 };
 
 type SubjectListResponse = {
@@ -17,6 +18,7 @@ type SubjectListResponse = {
       title?: string;
       cover?: { url?: string };
       hasResource?: boolean;
+      trailer?: { videoAddress?: { url?: string } };
     }>;
   };
 };
@@ -24,17 +26,21 @@ type SubjectListResponse = {
 const pageSize = 18;
 const requestHeaders = {
   Accept: "application/json",
-  "x-client-info": JSON.stringify({ timezone: "Asia/Manila" }),
+  "x-client-info": JSON.stringify({ timezone: "Asia/Colombo" }),
   "x-source": "",
 };
 
-const legacyTabMap: Record<string, string> = {
-  "/": "",
-  "/newWeb/movie": "ONEROOM_MOVIE",
-  "/newWeb/tv-series": "5",
-  "/newWeb/animated-series": "8",
-  "/newWeb/midnight": "ONEROOM_MIDNIGHT",
-};
+function trailerPreview(trailer: unknown): PostPreview | undefined {
+  const url = (trailer as { videoAddress?: { url?: unknown } } | null)
+    ?.videoAddress?.url;
+  if (typeof url !== "string" || !/^https?:\/\//i.test(url)) return;
+  try {
+    const parsed = new URL(url);
+    if (!parsed.username && !parsed.password) return { url, type: "video" };
+  } catch {
+    // Some titles have incomplete trailer metadata.
+  }
+}
 
 function collectSubjectPreviews(value: unknown): Map<string, SubjectPreview> {
   const subjects = new Map<string, SubjectPreview>();
@@ -47,6 +53,7 @@ function collectSubjectPreviews(value: unknown): Map<string, SubjectPreview> {
     if ("detailPath" in current && typeof current.detailPath === "string") {
       const cover = "cover" in current ? current.cover : undefined;
       subjects.set(current.detailPath, {
+        preview: trailerPreview("trailer" in current ? current.trailer : undefined),
         title:
           "title" in current && typeof current.title === "string"
             ? current.title
@@ -113,9 +120,9 @@ async function fetchPosts(
     posts.push({
       title,
       link: href,
-      image: posterUrl(
-        image.attr("data-src") || subject?.coverUrl || image.attr("src"),
-      ),
+      image:
+        posterUrl(image.attr("data-src") || subject?.coverUrl || image.attr("src")),
+      ...(subject?.preview && { preview: subject.preview }),
     });
   });
   return posts;
@@ -132,18 +139,56 @@ function mapSubjects(subjects: SubjectPreview[]): Post[] {
       title: subject.title || "",
       link: `/moviesDetail/${subject.detailPath}`,
       image: posterUrl(subject.coverUrl),
+      ...(subject.preview && { preview: subject.preview }),
     }));
 }
 
-async function fetchSubjectList(
-  endpoint: string,
+/**
+ * Build the query params for the trending BFF endpoint based on the
+ * catalog filter. Supported filters:
+ *   "/"                 → default trending
+ *   "/newWeb/movie"     → tabId=ONEROOM_MOVIE
+ *   "/newWeb/tv-series" → tabId=ONEROOM_TVSERIES
+ *   "tab:<id>"          → tabId=<id>
+ *   "ranking:<id>"      → rankingId=<id>
+ */
+function buildCatalogParams(filter: string, page: number): URLSearchParams {
+  const params = new URLSearchParams({
+    page: String(Math.max(1, page)),
+    perPage: String(pageSize),
+  });
+
+  if (filter.startsWith("tab:")) {
+    const tabId = filter.slice("tab:".length).trim();
+    if (tabId) params.set("tabId", tabId);
+  } else if (filter.startsWith("ranking:")) {
+    const rankingId = filter.slice("ranking:".length).trim();
+    if (rankingId) params.set("rankingId", rankingId);
+  } else if (filter === "/newWeb/movie") {
+    params.set("tabId", "ONEROOM_MOVIE");
+  } else if (filter === "/newWeb/tv-series") {
+    params.set("tabId", "ONEROOM_TVSERIES");
+  }
+  // "/" → no extra params (default trending)
+
+  return params;
+}
+
+async function fetchCatalogPage(
+  filter: string,
+  page: number,
   signal: AbortSignal,
 ): Promise<Post[]> {
   const baseUrl = await getProviderBaseUrl();
-  const response = await fetch(absoluteUrl(baseUrl, endpoint), {
-    headers: requestHeaders,
-    signal,
-  });
+  const params = buildCatalogParams(filter, page);
+
+  const response = await fetch(
+    absoluteUrl(
+      baseUrl,
+      `/wefeed-h5api-bff/subject/trending?${params.toString()}`,
+    ),
+    { headers: requestHeaders, signal },
+  );
   if (!response.ok) throw new Error(`MovieBox Web returned ${response.status}`);
 
   const payload = (await response.json()) as SubjectListResponse;
@@ -156,41 +201,18 @@ async function fetchSubjectList(
       title: subject.title,
       coverUrl: subject.cover?.url,
       hasResource: subject.hasResource,
+      preview: trailerPreview(subject.trailer),
     })),
   );
 }
 
-async function fetchTrendingTab(
-  tabId: string,
-  page: number,
-  signal: AbortSignal,
-): Promise<Post[]> {
-  const params = new URLSearchParams({
-    page: String(Math.max(1, page)),
-    perPage: String(pageSize),
-  });
-  if (tabId) {
-    params.set("tabId", tabId);
-  }
-  return fetchSubjectList(
-    `/wefeed-h5api-bff/subject/trending?${params.toString()}`,
-    signal,
-  );
-}
-
-async function fetchRankingPage(
-  rankingId: string,
-  page: number,
-  signal: AbortSignal,
-): Promise<Post[]> {
-  const params = new URLSearchParams({
-    id: rankingId,
-    page: String(Math.max(1, page)),
-    perPage: String(pageSize),
-  });
-  return fetchSubjectList(
-    `/wefeed-h5api-bff/ranking-list/content?${params.toString()}`,
-    signal,
+function isCatalogFilter(path: string): boolean {
+  return (
+    path === "/" ||
+    path === "/newWeb/movie" ||
+    path === "/newWeb/tv-series" ||
+    path.startsWith("tab:") ||
+    path.startsWith("ranking:")
   );
 }
 
@@ -207,17 +229,9 @@ export const getPosts = async function ({
   providerContext: ProviderContext;
 }): Promise<Post[]> {
   const path = filter || "/";
-
-  if (path.startsWith("ranking:")) {
-    return fetchRankingPage(path.slice("ranking:".length), page, signal);
+  if (isCatalogFilter(path)) {
+    return fetchCatalogPage(path, page, signal);
   }
-  if (path.startsWith("tab:")) {
-    return fetchTrendingTab(path.slice("tab:".length), page, signal);
-  }
-  if (path in legacyTabMap) {
-    return fetchTrendingTab(legacyTabMap[path], page, signal);
-  }
-
   if (page > 1) return [];
   return fetchPosts(path, signal, providerContext);
 };
