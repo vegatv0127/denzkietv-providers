@@ -143,46 +143,25 @@ function mapSubjects(subjects: SubjectPreview[]): Post[] {
     }));
 }
 
-/**
- * Build query params for the trending BFF endpoint based on the catalog filter.
- *   "/"                 → default trending
- *   "/newWeb/movie"     → tabId=ONEROOM_MOVIE
- *   "/newWeb/tv-series" → tabId=ONEROOM_TVSERIES
- *   "tab:<id>"          → tabId=<id>
- *   "ranking:<id>"      → rankingId=<id>
- */
-function buildCatalogParams(filter: string, page: number): URLSearchParams {
-  const params = new URLSearchParams({
-    page: String(Math.max(1, page)),
-    perPage: String(pageSize),
-  });
-
-  if (filter.startsWith("tab:")) {
-    const tabId = filter.slice("tab:".length).trim();
-    if (tabId) params.set("tabId", tabId);
-  } else if (filter.startsWith("ranking:")) {
-    const rankingId = filter.slice("ranking:".length).trim();
-    if (rankingId) params.set("rankingId", rankingId);
-  } else if (filter === "/newWeb/movie") {
-    params.set("tabId", "ONEROOM_MOVIE");
-  } else if (filter === "/newWeb/tv-series") {
-    params.set("tabId", "ONEROOM_TVSERIES");
-  }
-  // "/" → no extra params (default trending)
-
-  return params;
-}
-
 async function fetchCatalogPage(
   filter: string,
   page: number,
   signal: AbortSignal,
 ): Promise<Post[]> {
   const baseUrl = await getProviderBaseUrl();
-  const params = buildCatalogParams(filter, page);
+  const params = new URLSearchParams({
+    page: String(Math.max(1, page)),
+    perPage: String(pageSize),
+  });
+  if (filter === "/newWeb/movie") {
+    params.set("tabId", "ONEROOM_MOVIE");
+  }
 
   const response = await fetch(
-    absoluteUrl(baseUrl, `/wefeed-h5api-bff/subject/trending?${params.toString()}`),
+    absoluteUrl(
+      baseUrl,
+      `/wefeed-h5api-bff/subject/trending?${params.toString()}`,
+    ),
     { headers: requestHeaders, signal },
   );
   if (!response.ok) throw new Error(`MovieBox Web returned ${response.status}`);
@@ -202,16 +181,6 @@ async function fetchCatalogPage(
   );
 }
 
-function isCatalogFilter(path: string): boolean {
-  return (
-    path === "/" ||
-    path === "/newWeb/movie" ||
-    path === "/newWeb/tv-series" ||
-    path.startsWith("tab:") ||
-    path.startsWith("ranking:")
-  );
-}
-
 export const getPosts = async function ({
   filter,
   page,
@@ -225,7 +194,7 @@ export const getPosts = async function ({
   providerContext: ProviderContext;
 }): Promise<Post[]> {
   const path = filter || "/";
-  if (isCatalogFilter(path)) {
+  if (["/", "/newWeb/movie", "/newWeb/tv-series"].includes(path)) {
     return fetchCatalogPage(path, page, signal);
   }
   if (page > 1) return [];
