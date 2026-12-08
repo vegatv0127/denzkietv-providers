@@ -1,8 +1,16 @@
-export const catalog = [
+// catalog.ts
+export type CatalogFilter = `tab:${string}` | `ranking:${string}` | `/${string}`;
+
+export interface CatalogItem {
+  title: string;
+  filter: CatalogFilter;
+}
+
+export const catalog: CatalogItem[] = [
   // Main Tabs (verified tabIds)
-  { title: "Trending", filter: "tab:" },
-  { title: "Movies", filter: "tab:ONEROOM_MOVIE" },
-  { title: "TV Series", filter: "tab:5" },
+  { title: "Trending", filter: "/" },
+  { title: "Movies", filter: "/newWeb/movie" },
+  { title: "TV Series", filter: "/newWeb/tv-series" },
   { title: "Anime", filter: "tab:8" },
   { title: "Animation", filter: "tab:ONEROOM_ANIMATION" },
   { title: "Midnight", filter: "tab:ONEROOM_MIDNIGHT" },
@@ -51,4 +59,4 @@ export const catalog = [
   { title: "The End of The World 🏜️", filter: "ranking:6657093569926808248" },
 ];
 
-export const genres = [];
+export const genres: CatalogItem[] = [];
